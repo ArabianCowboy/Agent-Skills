@@ -7,6 +7,18 @@ $Script:SessionID = Get-Date -Format "yyyy-MM-dd_HH-mm"
 $Script:SessionDir = "$Script:BaseDir\sessions\$Script:SessionID"
 $Script:LatestDir = "$Script:BaseDir\latest"
 
+# Global Configuration: Sneaky apps to block from startup
+$Script:BannedStartupItems = @(
+    "ProtonVPN", 
+    "HotspotShield", 
+    "ExpressVPN", 
+    "NordVPN",
+    "Teams", 
+    "Spotify", 
+    "OneDrive",
+    "Update" # Generic update stubs often used to re-register bloatware
+)
+
 function Get-WinOptimizerPaths {
     <#
     .SYNOPSIS

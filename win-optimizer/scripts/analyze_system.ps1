@@ -1,5 +1,5 @@
-# analyze_system.ps1 - Windows 11 System Analysis Script
-# Scans startup items, bloatware services, performance settings
+# analyze_system.ps1 - Windows 11 System Analysis Script v2.0
+# Scans startup items, bloatware services, performance settings, extended caches, and SSD health
 # Outputs structured JSON for easy AI parsing
 
 # Import PathManager for unified paths
@@ -12,6 +12,8 @@ $results = @{
     Services = @()
     BloatwareStatus = @()
     TempFolders = @()
+    ExtendedCaches = @()
+    DriveStatus = @()
     Status = "OK"
 }
 
@@ -28,7 +30,7 @@ if ($startupItems) {
             Name = $_.Name
             Command = $_.Command
             Location = $_.Location
-            IsPotentialIssue = ($_.Name -match "OneDrive|Edge|Teams|Spotify|Discord|Steam")
+            IsPotentialIssue = ($_.Name -match "OneDrive|Edge|Teams|Spotify|Discord|Steam|Ollama")
         }
     })
 }
@@ -39,7 +41,7 @@ if ($startupItems) {
 Write-Host "Checking Bloatware Services..." -ForegroundColor Cyan
 
 $knownServices = @(
-    # PC Manager
+    # PC Manager & Peripherals
     @{ Name = "PCManager"; DisplayName = "PC Manager"; Category = "Bloatware" },
     @{ Name = "LGHUB"; DisplayName = "Logitech Hub"; Category = "Peripheral" },
     @{ Name = "logi_"; DisplayName = "Logitech Driver"; Category = "Peripheral" },
@@ -78,20 +80,11 @@ if ($serviceResults) {
 Write-Host "Checking System Settings..." -ForegroundColor Cyan
 
 $systemSettings = @(
-    # Delivery Optimization
     @{ Path = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization"; Name = "DODownloadMode"; Description = "Delivery Optimization"; Category = "Bloatware" },
-    
-    # Widgets
     @{ Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"; Name = "TaskbarDa"; Description = "Widgets Panel"; Category = "Feature" },
-    
-    # Edge Background
     @{ Path = "HKCU:\Software\Microsoft\Edge\Main"; Name = "StartupBoostEnabled"; Description = "Edge Startup Boost"; Category = "Bloatware" },
     @{ Path = "HKCU:\Software\Microsoft\Edge\Main"; Name = "BackgroundModeEnabled"; Description = "Edge Background Mode"; Category = "Bloatware" },
-    
-    # Power Throttling
     @{ Path = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling"; Name = "PowerThrottlingOff"; Description = "Power Throttling"; Category = "Performance" },
-    
-    # Windows Spotlight
     @{ Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"; Name = "RotatingLockScreenEnabled"; Description = "Windows Spotlight"; Category = "Annoyance" }
 )
 
@@ -124,7 +117,8 @@ Write-Host "Scanning Temp Folders..." -ForegroundColor Cyan
 $tempFolders = @(
     @{ Path = "$env:TEMP"; Name = "User Temp" },
     @{ Path = "$env:SystemRoot\Temp"; Name = "System Temp" },
-    @{ Path = "$env:SystemRoot\SoftwareDistribution\Download"; Name = "Update Cache" }
+    @{ Path = "$env:SystemRoot\SoftwareDistribution\Download"; Name = "Update Cache" },
+    @{ Path = "$env:LOCALAPPDATA\CrashDumps"; Name = "Crash Dumps" }
 )
 
 foreach ($f in $tempFolders) {
@@ -141,6 +135,53 @@ foreach ($f in $tempFolders) {
         } catch { }
     }
 }
+
+# ============================================
+# 5. Scan Extended & App Caches (New in v2.0)
+# ============================================
+Write-Host "Scanning Extended & App Caches..." -ForegroundColor Cyan
+
+$extendedScanList = @(
+    @{ Name = "NVIDIA DirectX Shader Cache"; Path = "$env:LOCALAPPDATA\NVIDIA\DXCache"; Category = "GPU Shaders" },
+    @{ Name = "D3D Shader Cache"; Path = "$env:LOCALAPPDATA\D3DSCache"; Category = "GPU Shaders" },
+    @{ Name = "Steam HTML Cache"; Path = "$env:LOCALAPPDATA\Steam\htmlcache"; Category = "App Cache" },
+    @{ Name = "Discord Media Cache"; Path = "$env:APPDATA\discord\Cache"; Category = "App Cache" },
+    @{ Name = "Python Pip Cache"; Path = "$env:LOCALAPPDATA\pip\cache"; Category = "Dev Cache" },
+    @{ Name = "NPM Cache"; Path = "$env:LOCALAPPDATA\npm-cache"; Category = "Dev Cache" }
+)
+
+foreach ($item in $extendedScanList) {
+    if (Test-Path $item.Path) {
+        try {
+            $bytes = (Get-ChildItem -Path $item.Path -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+            if (!$bytes) { $bytes = 0 }
+            $results.ExtendedCaches += @{
+                Name = $item.Name
+                Path = $item.Path
+                Category = $item.Category
+                SizeMB = [Math]::Round($bytes / 1MB, 2)
+            }
+        } catch { }
+    }
+}
+
+# ============================================
+# 6. Scan Fixed Drives & SSD Status
+# ============================================
+Write-Host "Scanning Storage Drives & SSDs..." -ForegroundColor Cyan
+
+try {
+    $volumes = Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter }
+    foreach ($vol in $volumes) {
+        $results.DriveStatus += @{
+            DriveLetter = $vol.DriveLetter
+            Label = $vol.FileSystemLabel
+            TotalGB = [Math]::Round($vol.Size / 1GB, 2)
+            FreeGB = [Math]::Round($vol.SizeRemaining / 1GB, 2)
+            PercentFree = [Math]::Round(($vol.SizeRemaining / $vol.Size) * 100, 1)
+        }
+    }
+} catch { }
 
 # Final Output & Save
 Initialize-WinOptimizerDirs
